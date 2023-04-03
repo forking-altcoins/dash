@@ -8,10 +8,13 @@
 
 #include <bls/bls.h>
 #include <clientversion.h>
-#include <fs.h>
+#include <crypto/sha256.h>
+#include <crypto/x11/dispatch.h>
+#include <key.h>
 #include <logging.h>
 #include <node/interface_ui.h>
 #include <tinyformat.h>
+#include <util/fs.h>
 #include <util/time.h>
 #include <util/string.h>
 #include <util/system.h>
