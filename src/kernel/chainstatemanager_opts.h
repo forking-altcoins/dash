@@ -6,7 +6,6 @@
 #define BITCOIN_KERNEL_CHAINSTATEMANAGER_OPTS_H
 
 #include <cstdint>
-#include <functional>
 
 class CChainParams;
 
@@ -19,7 +18,6 @@ namespace kernel {
  */
 struct ChainstateManagerOpts {
     const CChainParams& chainparams;
-    const std::function<int64_t()> adjusted_time_callback{nullptr};
 };
 
 } // namespace kernel
