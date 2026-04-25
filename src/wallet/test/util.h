@@ -7,6 +7,7 @@
 
 #include <script/standard.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -22,12 +23,18 @@ class Loader;
 
 namespace wallet {
 class CWallet;
+class WalletDatabase;
+struct WalletContext;
 
 extern const std::string ADDRESS_B58T_UNSPENDABLE;
 extern const std::string ADDRESS_BCRT1_UNSPENDABLE;
 
 std::unique_ptr<CWallet> CreateSyncedWallet(interfaces::Chain& chain, interfaces::CoinJoin::Loader& coinjoin_loader, CChain& cchain, ArgsManager& args, const CKey& key);
 std::string getnewaddress(CWallet& w);
+std::shared_ptr<CWallet> TestLoadWallet(WalletContext& context);
+std::shared_ptr<CWallet> TestLoadWallet(std::unique_ptr<WalletDatabase> database, WalletContext& context, uint64_t create_flags);
+void TestUnloadWallet(std::shared_ptr<CWallet>&& wallet);
+void TestUnloadWallet(WalletContext& context, std::shared_ptr<CWallet>&& wallet);
 } // namespace wallet
 
 #endif // BITCOIN_WALLET_TEST_UTIL_H

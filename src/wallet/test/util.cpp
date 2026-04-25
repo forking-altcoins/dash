@@ -9,10 +9,13 @@
 #include <key_io.h>
 #include <test/util/setup_common.h>
 #include <util/check.h>
+#include <wallet/context.h>
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace wallet {
 const std::string ADDRESS_B58T_UNSPENDABLE = "yXXXXXXXXXXXXXXXXXXXXXXXXXXXVd2rXU";
@@ -51,5 +54,52 @@ std::unique_ptr<CWallet> CreateSyncedWallet(interfaces::Chain& chain, interfaces
 std::string getnewaddress(CWallet& w)
 {
     return EncodeDestination(*Assert(w.GetNewDestination("")));
+}
+
+std::shared_ptr<CWallet> TestLoadWallet(std::unique_ptr<WalletDatabase> database, WalletContext& context, uint64_t create_flags)
+{
+    bilingual_str error;
+    std::vector<bilingual_str> warnings;
+    auto wallet = CWallet::Create(context, "", std::move(database), create_flags, error, warnings);
+    if (!wallet) return nullptr;
+    if (context.coinjoin_loader) {
+        // TODO: see CreateWalletWithoutChain
+        AddWallet(context, wallet);
+    }
+    NotifyWalletLoaded(context, wallet);
+    if (context.chain) {
+        wallet->postInitProcess();
+    }
+    return wallet;
+}
+
+std::shared_ptr<CWallet> TestLoadWallet(WalletContext& context)
+{
+    DatabaseOptions options;
+    options.create_flags = WALLET_FLAG_DESCRIPTORS;
+    DatabaseStatus status;
+    bilingual_str error;
+    auto database = MakeWalletDatabase("", options, status, error);
+    return TestLoadWallet(std::move(database), context, options.create_flags);
+}
+
+void TestUnloadWallet(std::shared_ptr<CWallet>&& wallet)
+{
+    SyncWithValidationInterfaceQueue();
+    wallet->m_chain_notifications_handler.reset();
+    UnloadWallet(std::move(wallet));
+}
+
+void TestUnloadWallet(WalletContext& context, std::shared_ptr<CWallet>&& wallet)
+{
+    if (context.coinjoin_loader) {
+        std::vector<bilingual_str> warnings;
+        SyncWithValidationInterfaceQueue();
+        wallet->m_chain_notifications_handler.reset();
+        RemoveWallet(context, wallet, /*load_on_start=*/std::nullopt, warnings);
+        UnloadWallet(std::move(wallet));
+    } else {
+        TestUnloadWallet(std::move(wallet));
+    }
 }
 } // namespace wallet
