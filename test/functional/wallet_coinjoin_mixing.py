@@ -44,7 +44,7 @@ BACKUP_EXISTS_WARNING = ("Warning: Failed to create backup, file already exists!
                          "wallet in less than 60 seconds. You can continue if you are ok with this.")
 
 
-class CoinJoinMixingTest(DashTestFramework):
+class WalletCoinJoinMixingTest(DashTestFramework):
     def add_options(self, parser):
         self.add_wallet_options(parser)
 
@@ -319,4 +319,4 @@ class CoinJoinMixingTest(DashTestFramework):
 
 
 if __name__ == '__main__':
-    CoinJoinMixingTest().main()
+    WalletCoinJoinMixingTest().main()
