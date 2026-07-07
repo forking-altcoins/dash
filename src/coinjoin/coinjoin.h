@@ -154,6 +154,7 @@ public:
     CTransactionRef txCollateral;
     // memory only
     CService addr;
+    bool fHasOversizedTxOut{false};
 
     CCoinJoinEntry() :
         txCollateral(MakeTransactionRef(CMutableTransaction{}))
@@ -167,9 +168,31 @@ public:
     {
     }
 
-    SERIALIZE_METHODS(CCoinJoinEntry, obj)
+    template <typename Stream>
+    void Serialize(Stream& s) const
     {
-        READWRITE(obj.vecTxDSIn, obj.txCollateral, obj.vecTxOut);
+        s << vecTxDSIn << txCollateral << vecTxOut;
+    }
+
+    template <typename Stream>
+    void Unserialize(Stream& s)
+    {
+        fHasOversizedTxOut = false;
+
+        // Accept one input over the cap so AddEntry can apply the collateral
+        // penalty for an entry that is merely too large; anything bigger is
+        // rejected before any element is decoded.
+        if (!UnserializeVectorWithMaxSize(s, vecTxDSIn, COINJOIN_ENTRY_MAX_SIZE + 1)) {
+            throw std::ios_base::failure("CCoinJoinEntry::vecTxDSIn size too large");
+        }
+
+        s >> txCollateral;
+
+        if (!UnserializeVectorWithMaxSize(s, vecTxOut, COINJOIN_ENTRY_MAX_SIZE)) {
+            // Outputs follow txCollateral on the wire; preserve it so AddEntry
+            // can reject the oversized entry with ERR_MAXIMUM.
+            fHasOversizedTxOut = true;
+        }
     }
 
     bool AddScriptSig(const CTxIn& txin);
