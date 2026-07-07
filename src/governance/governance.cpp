@@ -441,13 +441,7 @@ void CGovernanceManager::CheckAndRemove()
     }
 
     // forget about expired requests
-    for (auto r_it = m_requested_hash_time.begin(); r_it != m_requested_hash_time.end();) {
-        if (r_it->second < nNow) {
-            m_requested_hash_time.erase(r_it++);
-        } else {
-            ++r_it;
-        }
-    }
+    PruneExpiredRequestedHashes(nNow);
     }
 
     LogPrint(BCLog::GOBJECT, "CGovernanceManager::UpdateCachesAndClean -- %s, m_requested_hash_time size=%d\n",
@@ -596,9 +590,26 @@ bool CGovernanceManager::ConfirmInventoryRequest(const CInv& inv)
     }
 
     const auto valid_until = GetTime<std::chrono::seconds>() + RELIABLE_PROPAGATION_TIME;
-    const auto& [_itr, inserted] = m_requested_hash_time.emplace(inv.hash, valid_until);
 
-    if (inserted) {
+    if (m_requested_hash_time.count(inv.hash) == 0) {
+        if (m_requested_hash_time.size() >= governance::MAX_REQUESTED_HASHES) {
+            const auto nNow = GetTime<std::chrono::seconds>();
+            if (m_requested_hash_time_next_cleanup < nNow) {
+                PruneExpiredRequestedHashes(nNow);
+            }
+        }
+
+        if (m_requested_hash_time.size() >= governance::MAX_REQUESTED_HASHES) {
+            LogPrint(BCLog::GOBJECT, /* Continued */
+                     "CGovernanceManager::ConfirmInventoryRequest request cache full, dropping %s inv hash %s\n",
+                     inv.type == MSG_GOVERNANCE_OBJECT ? "object" : "vote", inv.hash.ToString());
+            return false;
+        }
+
+        m_requested_hash_time.emplace(inv.hash, valid_until);
+        if (valid_until < m_requested_hash_time_next_cleanup) {
+            m_requested_hash_time_next_cleanup = valid_until;
+        }
         LogPrint(BCLog::GOBJECT, /* Continued */
                  "CGovernanceManager::ConfirmInventoryRequest added %s inv hash to m_requested_hash_time, size=%d\n",
                  inv.type == MSG_GOVERNANCE_OBJECT ? "object" : "vote", m_requested_hash_time.size());
@@ -613,6 +624,29 @@ size_t CGovernanceManager::RequestedHashCacheSizeForTesting() const
     AssertLockNotHeld(cs_store);
     LOCK(cs_store);
     return m_requested_hash_time.size();
+}
+
+size_t CGovernanceManager::RequestedHashCacheMaxSizeForTesting() const
+{
+    return governance::MAX_REQUESTED_HASHES;
+}
+
+void CGovernanceManager::PruneExpiredRequestedHashes(std::chrono::seconds now)
+{
+    AssertLockHeld(cs_store);
+
+    auto next_cleanup = std::chrono::seconds::max();
+    for (auto r_it = m_requested_hash_time.begin(); r_it != m_requested_hash_time.end();) {
+        if (r_it->second < now) {
+            m_requested_hash_time.erase(r_it++);
+        } else {
+            if (r_it->second < next_cleanup) {
+                next_cleanup = r_it->second;
+            }
+            ++r_it;
+        }
+    }
+    m_requested_hash_time_next_cleanup = next_cleanup;
 }
 
 std::vector<CInv> CGovernanceManager::GetSyncableVoteInvs(const uint256& nProp, const CBloomFilter& filter) const
@@ -1018,6 +1052,7 @@ void CGovernanceManager::Clear()
     mapPostponedObjects.clear();
     setAdditionalRelayObjects.clear();
     m_requested_hash_time.clear();
+    m_requested_hash_time_next_cleanup = std::chrono::seconds::max();
     fRateChecksEnabled = true;
     m_superblocks.Clear();
 }

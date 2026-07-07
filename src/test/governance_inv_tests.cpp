@@ -19,6 +19,8 @@
 
 #include <test/util/setup_common.h>
 
+#include <arith_uint256.h>
+
 #include <boost/test/unit_test.hpp>
 
 #include <atomic>
@@ -115,6 +117,32 @@ BOOST_AUTO_TEST_CASE(object_inv_request_expiration)
 BOOST_AUTO_TEST_CASE(vote_inv_request_expiration)
 {
     CheckInvExpirationCycle(*m_node.govman, CInv{MSG_GOVERNANCE_OBJECT_VOTE, uint256S("02")});
+}
+
+BOOST_AUTO_TEST_CASE(inv_request_cache_is_bounded)
+{
+    const size_t max_size = m_node.govman->RequestedHashCacheMaxSizeForTesting();
+    BOOST_REQUIRE_GT(max_size, 0U);
+
+    for (size_t i = 0; i < max_size; ++i) {
+        const auto hash = ArithToUint256(arith_uint256{i + 100});
+        BOOST_REQUIRE(m_node.govman->ConfirmInventoryRequest(CInv{MSG_GOVERNANCE_OBJECT, hash}));
+    }
+    BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);
+
+    const CInv duplicate_inv{MSG_GOVERNANCE_OBJECT, ArithToUint256(arith_uint256{100})};
+    BOOST_CHECK(m_node.govman->ConfirmInventoryRequest(duplicate_inv));
+    BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);
+
+    const CInv over_limit_inv{MSG_GOVERNANCE_OBJECT, ArithToUint256(arith_uint256{max_size + 100})};
+    BOOST_CHECK(!m_node.govman->ConfirmInventoryRequest(over_limit_inv));
+    BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);
+
+    SetMockTime(GetTime<std::chrono::seconds>() + governance::RELIABLE_PROPAGATION_TIME + 1s);
+
+    const CInv after_expiry_inv{MSG_GOVERNANCE_OBJECT, ArithToUint256(arith_uint256{max_size + 101})};
+    BOOST_CHECK(m_node.govman->ConfirmInventoryRequest(after_expiry_inv));
+    BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), 1U);
 }
 
 // Replaces the end-to-end check the old functional test performed via real P2P:
