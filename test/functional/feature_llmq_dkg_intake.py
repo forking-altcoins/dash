@@ -12,6 +12,8 @@ Adversarial P2P tests for DKG message-intake hardening:
     from a verified peer.
   - structural pre-validation: malformed DKG payloads (valid quorum prefix, garbage
     body) are rejected before retention even from a verified peer.
+  - BLS pre-validation: malformed non-zero BLS encodings are rejected before
+    retention even when the payload's lengths and counts are structurally plausible.
 
 The node must not crash; the sending peer must be scored (Misbehaving).
 """
@@ -29,6 +31,8 @@ FAKE_PROTX = "cecf37bf0ec05d2d22cb8227f88074bb882b94cd2081ba318a5a444b1b15b9fd"
 FAKE_PUBKEY = "8e7afdb849e5e2a085b035b62e21c0940c753f2d4501325743894c37162f287bccaffbedd60c36581dabbf127a22e43f"
 
 DKG_PUSH_TYPES = [b"qcontrib", b"qcomplaint", b"qjustify", b"qpcommit"]
+VALID_BLS_PUBKEY = bytes.fromhex(FAKE_PUBKEY)
+INVALID_NONZERO_BLS_PUBKEY = b"\xff" * 48
 
 
 class msg_dkg_raw:
@@ -83,14 +87,14 @@ class DkgIntakeTest(DashTestFramework):
         # real in-progress quorum and reach the size/structural checks.
         return bytes([LLMQ_TEST]) + ser_uint256(int(self.quorum_hash, 16))
 
-    def qcontrib_payload(self, blob_count):
+    def qcontrib_payload(self, blob_count, vvec_pubkey=VALID_BLS_PUBKEY):
         # CDKGContribution: llmqType, quorumHash, proTxHash, vvec, contributions, sig.
         # LLMQ_TEST uses threshold=2/minSize=2 by default, so blob_count=1 is
         # well-formed enough to deserialize but below the contribution lower bound.
         r = self.quorum_hash_prefix()
         r += ser_uint256(0)  # proTxHash
-        r += ser_compact_size(2) + b"\x00" * (2 * 48)  # BLSVerificationVector
-        r += b"\x00" * 48  # CBLSIESMultiRecipientBlobs::ephemeralPubKey
+        r += ser_compact_size(2) + vvec_pubkey + VALID_BLS_PUBKEY  # BLSVerificationVector
+        r += VALID_BLS_PUBKEY  # CBLSIESMultiRecipientBlobs::ephemeralPubKey
         r += b"\x00" * 32  # CBLSIESMultiRecipientBlobs::ivSeed
         r += ser_compact_size(blob_count)
         for _ in range(blob_count):
@@ -118,6 +122,7 @@ class DkgIntakeTest(DashTestFramework):
         self.test_unverified_sender_rejected(mn_node)
         self.test_oversized_rejected(mn_node)
         self.test_malformed_rejected(mn_node)
+        self.test_malformed_bls_pubkey_rejected(mn_node)
         self.test_under_min_contribution_blobs_rejected(mn_node)
 
     def test_unverified_sender_rejected(self, node):
@@ -156,6 +161,19 @@ class DkgIntakeTest(DashTestFramework):
         payload = self.quorum_hash_prefix() + b"\x00\x00\x00\x00"
         with node.assert_debug_log(["malformed DKG message"]):
             peer.send_message(msg_dkg_raw(b"qcontrib", payload))
+            peer.sync_with_ping()
+        wait_for_banscore(node, peer_id, 100)
+        node.disconnect_p2ps()
+
+    def test_malformed_bls_pubkey_rejected(self, node):
+        self.log.info("QCONTRIB with a malformed non-zero BLS pubkey is rejected (Misbehaving 100)")
+        peer, peer_id = self.add_verified_peer(node)
+        wait_for_banscore(node, peer_id, 0)
+        with node.assert_debug_log(["malformed DKG message"]):
+            peer.send_message(msg_dkg_raw(b"qcontrib", self.qcontrib_payload(
+                blob_count=2,
+                vvec_pubkey=INVALID_NONZERO_BLS_PUBKEY,
+            )))
             peer.sync_with_ping()
         wait_for_banscore(node, peer_id, 100)
         node.disconnect_p2ps()
