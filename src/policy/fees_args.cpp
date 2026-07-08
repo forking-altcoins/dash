@@ -1,3 +1,4 @@
+#include <common/args.h>
 #include <policy/fees_args.h>
 
 #include <util/system.h>

@@ -6,6 +6,7 @@
 #include <config/bitcoin-config.h>
 #endif
 
+#include <common/args.h>
 #include <chainparams.h>
 #include <clientversion.h>
 #include <coins.h>

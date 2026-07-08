@@ -5,6 +5,7 @@
 #ifndef BITCOIN_INTERFACES_WALLET_H
 #define BITCOIN_INTERFACES_WALLET_H
 
+#include <common/args.h>
 #include <consensus/amount.h>          // For CAmount
 #include <util/fs.h>
 #include <governance/common.h>

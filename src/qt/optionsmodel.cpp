@@ -7,6 +7,7 @@
 #include <config/bitcoin-config.h>
 #endif
 
+#include <common/args.h>
 #include <qt/optionsmodel.h>
 
 #include <qt/bitcoinunits.h>

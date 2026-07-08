@@ -6,6 +6,7 @@
 #ifndef BITCOIN_WALLET_SALVAGE_H
 #define BITCOIN_WALLET_SALVAGE_H
 
+#include <common/args.h>
 #include <streams.h>
 #include <util/fs.h>
 

@@ -5,6 +5,7 @@
 #ifndef BITCOIN_NODE_CACHES_H
 #define BITCOIN_NODE_CACHES_H
 
+#include <common/args.h>
 #include <cstddef>
 #include <cstdint>
 

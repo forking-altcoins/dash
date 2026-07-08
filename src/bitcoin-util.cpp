@@ -6,6 +6,7 @@
 #include <config/bitcoin-config.h>
 #endif
 
+#include <common/args.h>
 #include <arith_uint256.h>
 #include <chain.h>
 #include <chainparams.h>

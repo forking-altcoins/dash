@@ -5,6 +5,7 @@
 #ifndef BITCOIN_FLAT_DATABASE_H
 #define BITCOIN_FLAT_DATABASE_H
 
+#include <common/args.h>
 #include <clientversion.h>
 #include <chainparams.h>
 #include <util/fs.h>

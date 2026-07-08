@@ -5,6 +5,7 @@
 #ifndef BITCOIN_CONTEXT_H
 #define BITCOIN_CONTEXT_H
 
+#include <common/args.h>
 #include <functional>
 #include <variant>
 

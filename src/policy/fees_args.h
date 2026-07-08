@@ -5,6 +5,7 @@
 #ifndef BITCOIN_POLICY_FEES_ARGS_H
 #define BITCOIN_POLICY_FEES_ARGS_H
 
+#include <common/args.h>
 #include <util/fs.h>
 
 class ArgsManager;

@@ -6,6 +6,7 @@
 #ifndef BITCOIN_TEST_UTIL_SETUP_COMMON_H
 #define BITCOIN_TEST_UTIL_SETUP_COMMON_H
 
+#include <common/args.h>
 #include <chainparamsbase.h>
 #include <key.h>
 #include <node/caches.h>

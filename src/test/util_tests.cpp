@@ -9,7 +9,6 @@
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
-#include <util/bitdeque.h>
 #include <util/fs.h>
 #include <util/fs_helpers.h>
 #include <util/getuniquepath.h>

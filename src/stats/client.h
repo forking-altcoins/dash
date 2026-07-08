@@ -7,6 +7,7 @@
 #ifndef BITCOIN_STATS_CLIENT_H
 #define BITCOIN_STATS_CLIENT_H
 
+#include <common/args.h>
 #include <util/result.h>
 
 #include <cstdint>

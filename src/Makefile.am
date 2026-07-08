@@ -944,7 +944,10 @@ libbitcoin_common_a_SOURCES = \
   bech32.cpp \
   chainparams.cpp \
   coins.cpp \
+  common/args.cpp \
+  common/args.h \
   common/bloom.cpp \
+  common/config.cpp \
   common/run_command.cpp \
   compressor.cpp \
   core_read.cpp \
@@ -1243,6 +1246,8 @@ libdashkernel_la_SOURCES = \
   clientversion.cpp \
   coins.cpp \
   common/bloom.cpp \
+  common/args.cpp \
+  common/config.cpp \
   compressor.cpp \
   consensus/merkle.cpp \
   consensus/tx_check.cpp \

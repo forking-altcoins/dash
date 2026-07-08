@@ -5,6 +5,7 @@
 #ifndef BITCOIN_RPC_SERVER_UTIL_H
 #define BITCOIN_RPC_SERVER_UTIL_H
 
+#include <common/args.h>
 #include <context.h>
 
 class ArgsManager;
