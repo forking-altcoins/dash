@@ -185,6 +185,8 @@ class WalletCoinJoinMixingTest(DashTestFramework):
                 return False
 
             protxhash = sessions[0].get('protxhash')
+            if protxhash is None:
+                return False
             if protxhash in connected_mns:
                 return True
 
