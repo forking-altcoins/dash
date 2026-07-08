@@ -990,13 +990,33 @@ static RPCHelpMan quorum_dkginfo()
         "quorum dkginfo",
         "Return information regarding DKGs.\n",
         {
-            {},
+            {"proTxHash", RPCArg::Type::STR_HEX, RPCArg::DefaultHint{"local active masternode proTxHash, if any"},
+                "The proTxHash of the masternode to report upcoming DKG participation for. Empty string is treated as the default."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
             {
                 {RPCResult::Type::NUM, "active_dkgs", "Total number of active DKG sessions this node is participating in right now"},
                 {RPCResult::Type::NUM, "next_dkg", "The number of blocks until the next potential DKG session"},
+                {RPCResult::Type::ARR, "upcoming_dkgs", /*optional=*/true, "Upcoming DKG sessions for the given proTxHash whose work block is already mined. For rotated quorums all indices in a cycle share the cycle base work block",
+                {
+                    {RPCResult::Type::OBJ, "", "",
+                    {
+                        {RPCResult::Type::NUM, "llmqType", "The type of the quorum"},
+                        {RPCResult::Type::STR, "llmqTypeName", "The name of the quorum type"},
+                        {RPCResult::Type::NUM, "quorumIndex", "The quorum index within the DKG interval"},
+                        {RPCResult::Type::NUM, "quorumHeight", "The height at which the quorum session starts"},
+                        {RPCResult::Type::NUM, "blocksUntilStart", "The number of blocks until the quorum session starts"},
+                        {RPCResult::Type::STR_HEX, "proTxHash", "The proTxHash this entry was computed for"},
+                        {RPCResult::Type::BOOL, "known", "Whether participation could be determined"},
+                        {RPCResult::Type::STR, "reason", /*optional=*/true, "Why participation could not be determined"},
+                        {RPCResult::Type::BOOL, "isMember", /*optional=*/true, "Whether the masternode is a member of the upcoming quorum"},
+                        {RPCResult::Type::NUM, "memberIndex", /*optional=*/true, "The member index, or -1 if not a member"},
+                        {RPCResult::Type::NUM, "memberCount", /*optional=*/true, "The number of members in the upcoming quorum"},
+                        {RPCResult::Type::NUM, "workBlockHeight", /*optional=*/true, "The height of the work block used to compute membership"},
+                        {RPCResult::Type::STR_HEX, "workBlockHash", /*optional=*/true, "The hash of the work block used to compute membership"},
+                    }},
+                }},
             }
         },
         RPCExamples{""},
@@ -1012,7 +1032,9 @@ static RPCHelpMan quorum_dkginfo()
     ret.pushKV("active_dkgs", dkgdbgman.GetSessionCount());
 
     const ChainstateManager& chainman = EnsureChainman(node);
-    const int nTipHeight{WITH_LOCK(cs_main, return chainman.ActiveChain().Height())};
+    const CBlockIndex* const pindexTip = WITH_LOCK(cs_main, return chainman.ActiveChain().Tip());
+    CHECK_NONFATAL(pindexTip);
+    const int nTipHeight{pindexTip->nHeight};
     auto minNextDKG = [](const Consensus::Params& consensusParams, int nTipHeight) {
         int minDkgWindow{std::numeric_limits<int>::max()};
         for (const auto& params: consensusParams.llmqs) {
@@ -1024,6 +1046,179 @@ static RPCHelpMan quorum_dkginfo()
         return minDkgWindow;
     };
     ret.pushKV("next_dkg", minNextDKG(Params().GetConsensus(), nTipHeight));
+
+    const auto quorum_type_known_enabled = [&](Consensus::LLMQType llmq_type, int quorum_base_height) {
+        const int quorum_base_predecessor_height{quorum_base_height - 1};
+        if (quorum_base_predecessor_height <= nTipHeight) {
+            const CBlockIndex* const pQuorumBasePredecessor = pindexTip->GetAncestor(quorum_base_predecessor_height);
+            return pQuorumBasePredecessor != nullptr && chainman.IsQuorumTypeEnabled(llmq_type, pQuorumBasePredecessor);
+        }
+
+        const auto& consensus = Params().GetConsensus();
+        const bool dip0020_active{quorum_base_height >= consensus.DeploymentHeight(Consensus::DEPLOYMENT_DIP0020)};
+        const bool dip0024_active{quorum_base_height >= consensus.DeploymentHeight(Consensus::DEPLOYMENT_DIP0024)};
+
+        // For future predecessors, only include types whose activation state is deterministic
+        // from buried deployment heights or already-active versionbits state.
+        switch (llmq_type) {
+        case Consensus::LLMQType::LLMQ_DEVNET:
+        case Consensus::LLMQType::LLMQ_TEST:
+        case Consensus::LLMQType::LLMQ_TEST_PLATFORM:
+        case Consensus::LLMQType::LLMQ_400_60:
+        case Consensus::LLMQType::LLMQ_400_85:
+        case Consensus::LLMQType::LLMQ_DEVNET_PLATFORM:
+            return true;
+        case Consensus::LLMQType::LLMQ_50_60:
+        case Consensus::LLMQType::LLMQ_TEST_INSTANTSEND:
+            return chainman.IsQuorumTypeEnabled(llmq_type, pindexTip, dip0024_active,
+                                                quorum_base_predecessor_height >= consensus.DIP0024QuorumsHeight);
+        case Consensus::LLMQType::LLMQ_TEST_V17:
+            return DeploymentActiveAfter(pindexTip, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
+        case Consensus::LLMQType::LLMQ_100_67:
+            return dip0020_active;
+        case Consensus::LLMQType::LLMQ_25_67: {
+            constexpr int TESTNET_LLMQ_25_67_ACTIVATION_HEIGHT{847000};
+            return quorum_base_predecessor_height >= TESTNET_LLMQ_25_67_ACTIVATION_HEIGHT;
+        }
+        case Consensus::LLMQType::LLMQ_60_75:
+        case Consensus::LLMQType::LLMQ_DEVNET_DIP0024:
+        case Consensus::LLMQType::LLMQ_TEST_DIP0024:
+            return dip0024_active;
+        default:
+            return false;
+        }
+    };
+
+    uint256 proTxHash;
+    if (!request.params[0].isNull() && !request.params[0].get_str().empty()) {
+        proTxHash = ParseHashV(request.params[0], "proTxHash");
+    } else if (node.active_ctx) {
+        proTxHash = node.active_ctx->nodeman->GetProTxHash();
+    }
+
+    if (!proTxHash.IsNull()) {
+        UniValue upcoming(UniValue::VARR);
+        for (const auto& llmq_params : Params().GetConsensus().llmqs) {
+            // Whether a rotated cycle applies at the *upcoming* cycle base is what matters here,
+            // not whether the tip's own current cycle is rotated. Iterate every possible index
+            // for any llmq type that supports rotation and decide per-entry below.
+            const int quorums_num = llmq_params.useRotation ? llmq_params.signingActiveQuorumCount : 1;
+
+            for (const int quorumIndex : util::irange(quorums_num)) {
+                int quorumHeight = nTipHeight - (nTipHeight % llmq_params.dkgInterval) + quorumIndex;
+                if (quorumHeight <= nTipHeight) {
+                    quorumHeight += llmq_params.dkgInterval;
+                }
+                const int cycleBaseHeight{quorumHeight - quorumIndex};
+                if (!quorum_type_known_enabled(llmq_params.type, cycleBaseHeight)) {
+                    continue;
+                }
+
+                // Determine whether the *upcoming* cycle is rotated. IsQuorumRotationEnabled
+                // checks DIP0024 at cycleBaseHeight - 1. Use that actual block when it is
+                // known; otherwise use the deterministic buried DIP0024 activation height.
+                const Consensus::Params& consensus{Params().GetConsensus()};
+                std::optional<bool> rotation_predicted;
+                if (!llmq_params.useRotation) {
+                    rotation_predicted = false;
+                } else if (cycleBaseHeight < 1) {
+                    rotation_predicted = false;
+                } else if (const int cycleBasePredecessorHeight{cycleBaseHeight - 1};
+                           cycleBasePredecessorHeight <= nTipHeight) {
+                    const CBlockIndex* const pCycleBasePredecessor = pindexTip->GetAncestor(cycleBasePredecessorHeight);
+                    CHECK_NONFATAL(pCycleBasePredecessor);
+                    rotation_predicted = DeploymentActiveAfter(pCycleBasePredecessor, consensus,
+                                                               Consensus::DEPLOYMENT_DIP0024);
+                } else if (cycleBaseHeight >= consensus.DeploymentHeight(Consensus::DEPLOYMENT_DIP0024)) {
+                    rotation_predicted = true;
+                }
+
+                if (rotation_predicted.has_value() && !*rotation_predicted && quorumIndex > 0) {
+                    continue;
+                }
+
+                UniValue obj(UniValue::VOBJ);
+                obj.pushKV("llmqType", static_cast<int>(llmq_params.type));
+                obj.pushKV("llmqTypeName", std::string(llmq_params.name));
+                obj.pushKV("quorumIndex", quorumIndex);
+                obj.pushKV("quorumHeight", quorumHeight);
+                obj.pushKV("blocksUntilStart", quorumHeight - nTipHeight);
+                obj.pushKV("proTxHash", proTxHash.ToString());
+
+                if (!rotation_predicted.has_value()) {
+                    obj.pushKV("known", false);
+                    obj.pushKV("reason", "DIP0024 activation state at upcoming cycle base is not yet known");
+                    upcoming.push_back(obj);
+                    continue;
+                }
+                // Rotated quorums share the work block of their cycle base, so gate
+                // availability on the work block height rather than each index's start height
+                const int workHeight{(*rotation_predicted ? cycleBaseHeight : quorumHeight) - llmq::WORK_DIFF_DEPTH};
+                if (workHeight > nTipHeight) {
+                    continue;
+                }
+
+                if (workHeight < 0) {
+                    obj.pushKV("known", false);
+                    obj.pushKV("reason", "work block is not available yet");
+                    upcoming.push_back(obj);
+                    continue;
+                }
+
+                const CBlockIndex* const pWorkBlockIndex = pindexTip->GetAncestor(workHeight);
+                if (!DeploymentActiveAfter(pWorkBlockIndex, Params().GetConsensus(), Consensus::DEPLOYMENT_V20)) {
+                    obj.pushKV("known", false);
+                    obj.pushKV("reason", "pre-v20 quorum selection needs future quorum base block hash");
+                    upcoming.push_back(obj);
+                    continue;
+                }
+
+                std::optional<std::vector<CDeterministicMNCPtr>> predicted_members;
+                if (*rotation_predicted) {
+                    const LLMQContext& llmq_ctx = EnsureLLMQContext(node);
+                    predicted_members = llmq::utils::ComputeRotatedQuorumMembersFromWorkBlock(
+                        llmq_params.type,
+                        {*CHECK_NONFATAL(node.dmnman), *CHECK_NONFATAL(llmq_ctx.qsnapman), chainman, pindexTip},
+                        pWorkBlockIndex, quorumHeight, pindexTip);
+                    if (!predicted_members.has_value()) {
+                        obj.pushKV("known", false);
+                        obj.pushKV("reason", "rotated quorum snapshots or deployment state not available");
+                        upcoming.push_back(obj);
+                        continue;
+                    }
+                } else {
+                    auto mnList = CHECK_NONFATAL(node.dmnman)->GetListForBlock(pWorkBlockIndex);
+                    predicted_members = llmq::utils::ComputeNonRotatedQuorumMembersFromWorkBlock(llmq_params.type,
+                                                                                                 Params(), mnList,
+                                                                                                 pWorkBlockIndex,
+                                                                                                 quorumHeight, pindexTip);
+                    if (!predicted_members.has_value()) {
+                        obj.pushKV("known", false);
+                        obj.pushKV("reason", "deployment state at upcoming quorum base block is not yet known");
+                        upcoming.push_back(obj);
+                        continue;
+                    }
+                }
+                const auto& members = *predicted_members;
+
+                obj.pushKV("known", true);
+                int memberIndex{-1};
+                for (size_t i = 0; i < members.size(); ++i) {
+                    if (members[i]->proTxHash == proTxHash) {
+                        memberIndex = (int)i;
+                        break;
+                    }
+                }
+                obj.pushKV("isMember", memberIndex != -1);
+                obj.pushKV("memberIndex", memberIndex);
+                obj.pushKV("memberCount", (int)members.size());
+                obj.pushKV("workBlockHeight", pWorkBlockIndex->nHeight);
+                obj.pushKV("workBlockHash", pWorkBlockIndex->GetBlockHash().ToString());
+                upcoming.push_back(obj);
+            }
+        }
+        ret.pushKV("upcoming_dkgs", upcoming);
+    }
 
     return ret;
 },
