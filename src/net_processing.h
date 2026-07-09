@@ -64,7 +64,10 @@ class PeerManagerInternal
 public:
     virtual void PeerMisbehaving(const NodeId pnode, const int howmuch, const std::string& message = "") = 0;
     virtual bool PeerIsBanned(const NodeId node_id) = 0;
+    /** Erase a pending object request for a peer and update global request tracking. */
     virtual void PeerEraseObjectRequest(const NodeId nodeid, const CInv& inv) = 0;
+    /** Return whether the peer announced this inv or we requested it from the peer. */
+    virtual bool PeerRequestedObject(NodeId nodeid, const CInv& inv) = 0;
     virtual void PeerPushInventory(NodeId nodeid, const CInv& inv) = 0;
     virtual void PeerRelayInv(const CInv& inv) = 0;
     virtual void PeerRelayInvFiltered(const CInv& inv, const CTransaction& relatedTx) = 0;

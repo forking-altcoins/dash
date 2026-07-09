@@ -654,6 +654,7 @@ public:
     void PeerMisbehaving(const NodeId pnode, const int howmuch, const std::string& message = "") override EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
     bool PeerIsBanned(const NodeId node_id) override EXCLUSIVE_LOCKS_REQUIRED(cs_main, !m_peer_mutex);
     void PeerEraseObjectRequest(const NodeId nodeid, const CInv& inv) override EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    bool PeerRequestedObject(NodeId nodeid, const CInv& inv) override EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     void PeerPushInventory(NodeId nodeid, const CInv& inv) override EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
     void PeerRelayInv(const CInv& inv) override EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
     void PeerRelayInvFiltered(const CInv& inv, const CTransaction& relatedTx) override EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
@@ -681,6 +682,7 @@ private:
     void RelayInvFiltered(const CInv& inv, const uint256& relatedTxHash) EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
 
     void EraseObjectRequest(NodeId nodeid, const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    bool RequestedObject(NodeId nodeid, const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
     void RequestObject(NodeId nodeid, const CInv& inv, std::chrono::microseconds current_time, bool fForce = false)
         EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
@@ -1585,6 +1587,20 @@ void PeerManagerImpl::EraseObjectRequest(NodeId nodeid, const CInv& inv)
 
     state->m_object_download.m_object_announced.erase(inv);
     state->m_object_download.m_object_in_flight.erase(inv);
+}
+
+bool PeerManagerImpl::RequestedObject(NodeId nodeid, const CInv& inv)
+{
+    AssertLockHeld(cs_main);
+
+    CNodeState* state = State(nodeid);
+    if (state == nullptr)
+        return false;
+
+    LogPrint(BCLog::NET, "%s -- inv=(%s)\n", __func__, inv.ToString());
+    const bool announced = state->m_object_download.m_object_announced.erase(inv) != 0;
+    const bool in_flight = state->m_object_download.m_object_in_flight.erase(inv) != 0;
+    return announced || in_flight;
 }
 
 std::chrono::microseconds GetObjectRequestTime(const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
@@ -6728,6 +6744,11 @@ bool PeerManagerImpl::PeerIsBanned(const NodeId node_id)
 void PeerManagerImpl::PeerEraseObjectRequest(const NodeId nodeid, const CInv& inv)
 {
     EraseObjectRequest(nodeid, inv);
+}
+
+bool PeerManagerImpl::PeerRequestedObject(NodeId nodeid, const CInv& inv)
+{
+    return RequestedObject(nodeid, inv);
 }
 
 void PeerManagerImpl::PeerPushInventory(NodeId nodeid, const CInv& inv)
