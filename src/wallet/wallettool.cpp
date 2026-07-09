@@ -6,9 +6,10 @@
 #include <config/bitcoin-config.h>
 #endif
 
+#include <common/args.h>
 #include <wallet/wallettool.h>
 
-#include <fs.h>
+#include <util/fs.h>
 #include <util/translation.h>
 #include <util/system.h>
 #include <wallet/dump.h>

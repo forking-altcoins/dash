@@ -5,6 +5,7 @@
 #ifndef BITCOIN_NODE_CONTEXT_H
 #define BITCOIN_NODE_CONTEXT_H
 
+#include <common/args.h>
 #include <kernel/context.h>
 
 #include <cassert>

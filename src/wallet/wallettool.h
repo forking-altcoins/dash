@@ -5,6 +5,7 @@
 #ifndef BITCOIN_WALLET_WALLETTOOL_H
 #define BITCOIN_WALLET_WALLETTOOL_H
 
+#include <common/args.h>
 #include <string>
 
 class ArgsManager;

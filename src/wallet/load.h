@@ -6,6 +6,7 @@
 #ifndef BITCOIN_WALLET_LOAD_H
 #define BITCOIN_WALLET_LOAD_H
 
+#include <common/args.h>
 #include <string>
 #include <vector>
 

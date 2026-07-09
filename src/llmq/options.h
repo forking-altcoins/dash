@@ -5,6 +5,7 @@
 #ifndef BITCOIN_LLMQ_OPTIONS_H
 #define BITCOIN_LLMQ_OPTIONS_H
 
+#include <common/args.h>
 #include <gsl/pointers.h>
 
 #include <map>

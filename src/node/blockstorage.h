@@ -5,10 +5,11 @@
 #ifndef BITCOIN_NODE_BLOCKSTORAGE_H
 #define BITCOIN_NODE_BLOCKSTORAGE_H
 
+#include <common/args.h>
 #include <attributes.h>
 #include <chain.h>
 #include <chainparams.h>
-#include <fs.h>
+#include <util/fs.h>
 #include <kernel/blockmanager_opts.h>
 #include <protocol.h>
 #include <sync.h>

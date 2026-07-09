@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <common/args.h>
 #include <node/blockstorage.h>
 
 #include <chain.h>
@@ -9,7 +10,7 @@
 #include <clientversion.h>
 #include <consensus/validation.h>
 #include <flatfile.h>
-#include <fs.h>
+#include <util/fs.h>
 #include <hash.h>
 #include <pow.h>
 #include <shutdown.h>

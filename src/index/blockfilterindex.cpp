@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <common/args.h>
 #include <map>
 
 #include <dbwrapper.h>
@@ -9,6 +10,7 @@
 #include <index/blockfilterindex.h>
 #include <node/blockstorage.h>
 #include <serialize.h>
+#include <util/fs_helpers.h>
 #include <util/system.h>
 
 using node::UndoReadFromDisk;
