@@ -171,7 +171,8 @@ void NetGovernance::ProcessMessage(CNode& peer, const std::string& msg_type, CDa
         // Only accept an object if this peer announced it or we requested it from this peer.
         // The net-layer per-peer request tracker is the authorization source (and is already
         // bounded), so no separate governance-side request cache is needed.
-        const bool announced_or_requested = WITH_LOCK(::cs_main, return m_peer_manager->PeerRequestedObject(peer.GetId(), CInv{MSG_GOVERNANCE_OBJECT, nHash}));
+        const bool announced_or_requested = WITH_LOCK(
+            ::cs_main, return m_peer_manager->PeerConsumeObjectRequest(peer.GetId(), CInv{MSG_GOVERNANCE_OBJECT, nHash}));
 
         if (!m_node_sync.IsBlockchainSynced()) {
             LogPrint(BCLog::GOBJECT, "MNGOVERNANCEOBJECT -- masternode list not synced\n");
@@ -201,7 +202,9 @@ void NetGovernance::ProcessMessage(CNode& peer, const std::string& msg_type, CDa
         uint256 nHash = vote.GetHash();
 
         // Only accept a vote if this peer announced it or we requested it from this peer.
-        const bool announced_or_requested = WITH_LOCK(::cs_main, return m_peer_manager->PeerRequestedObject(peer.GetId(), CInv{MSG_GOVERNANCE_OBJECT_VOTE, nHash}));
+        const bool announced_or_requested = WITH_LOCK(
+            ::cs_main,
+            return m_peer_manager->PeerConsumeObjectRequest(peer.GetId(), CInv{MSG_GOVERNANCE_OBJECT_VOTE, nHash}));
 
         // Ignore such messages until masternode list is synced
         if (!m_node_sync.IsBlockchainSynced()) {

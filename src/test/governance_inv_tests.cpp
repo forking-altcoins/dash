@@ -369,11 +369,16 @@ BOOST_AUTO_TEST_CASE(governance_objects_require_peer_announcement_or_request)
     // net-layer tracker, independent of the pre-seed above (a rejected object would leave
     // the entry untouched).
     ProcessGovernanceObject(net_gov, *announcing_peer, govobj);
-    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(announcing_peer->GetId(), object_inv)));
+    BOOST_CHECK(
+        !WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(announcing_peer->GetId(), object_inv)));
     BOOST_REQUIRE(m_node.peerman->GetNodeStateStats(announcing_peer->GetId(), stats));
     BOOST_CHECK_EQUAL(stats.m_misbehavior_score, 0);
 
     ProcessGovernanceObject(net_gov, *second_announcing_peer, govobj);
+    // Consumption is per-peer: the second announcer's own entry is accepted and consumed,
+    // independent of the first peer's already-consumed entry.
+    BOOST_CHECK(!WITH_LOCK(::cs_main,
+                           return m_node.peerman->PeerConsumeObjectRequest(second_announcing_peer->GetId(), object_inv)));
     BOOST_REQUIRE(m_node.peerman->GetNodeStateStats(second_announcing_peer->GetId(), stats));
     BOOST_CHECK_EQUAL(stats.m_misbehavior_score, 0);
 
@@ -433,7 +438,8 @@ BOOST_AUTO_TEST_CASE(governance_votes_require_peer_announcement_or_request)
     // its per-peer request entry. A rejected vote would return before the gate consumes and
     // leave the entry intact, so this proves the accept path independently of the (deduped)
     // orphan-request side effect.
-    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(second_announcing_peer->GetId(), vote_inv)));
+    BOOST_CHECK(!WITH_LOCK(::cs_main,
+                           return m_node.peerman->PeerConsumeObjectRequest(second_announcing_peer->GetId(), vote_inv)));
     BOOST_REQUIRE(m_node.peerman->GetNodeStateStats(second_announcing_peer->GetId(), stats));
     BOOST_CHECK_EQUAL(stats.m_misbehavior_score, 0);
 

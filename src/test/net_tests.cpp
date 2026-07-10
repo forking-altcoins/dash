@@ -92,22 +92,27 @@ BOOST_AUTO_TEST_CASE(peer_requested_object_authorizes_and_erases_per_peer_state)
 
     const CInv announced_inv{MSG_SPORK, uint256S("01")};
     ProcessInv(*m_node.peerman, *peer, announced_inv);
-    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), announced_inv)));
-    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), announced_inv)));
+    // The announcement is queued for a GETDATA that hasn't been sent yet.
+    BOOST_CHECK_EQUAL(WITH_LOCK(::cs_main, return m_node.peerman->GetRequestedObjectCount(peer->GetId())), 1U);
+    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), announced_inv)));
+    // Consuming a still-queued announcement also clears its queued GETDATA, so SendMessages
+    // won't later re-request it (this path deliberately does not set the global erased marker).
+    BOOST_CHECK_EQUAL(WITH_LOCK(::cs_main, return m_node.peerman->GetRequestedObjectCount(peer->GetId())), 0U);
+    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), announced_inv)));
 
     // Authorization must also survive getdata scheduling. After SendMessages issues the
-    // GETDATA the inv is in-flight (and still announced); PeerRequestedObject returns true
+    // GETDATA the inv is in-flight (and still announced); PeerConsumeObjectRequest returns true
     // for either state, so this checks that a requested inv authorizes -- not the in-flight
     // branch specifically.
     const CInv requested_inv{MSG_SPORK, uint256S("02")};
     ProcessInv(*m_node.peerman, *peer, requested_inv);
     SetMockTime(GetTime<std::chrono::seconds>() + 61s);
     m_node.peerman->SendMessages(peer.get());
-    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), requested_inv)));
-    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), requested_inv)));
+    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), requested_inv)));
+    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), requested_inv)));
 
     const CInv unsolicited_inv{MSG_SPORK, uint256S("03")};
-    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), unsolicited_inv)));
+    BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), unsolicited_inv)));
 
     // A failed per-peer authorization check must not poison the global erased-object marker:
     // a later legitimate announcement for the same hash must still be requested (GETDATA
@@ -115,7 +120,7 @@ BOOST_AUTO_TEST_CASE(peer_requested_object_authorizes_and_erases_per_peer_state)
     ProcessInv(*m_node.peerman, *peer, unsolicited_inv);
     SetMockTime(GetTime<std::chrono::seconds>() + 61s);
     m_node.peerman->SendMessages(peer.get());
-    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerRequestedObject(peer->GetId(), unsolicited_inv)));
+    BOOST_CHECK(WITH_LOCK(::cs_main, return m_node.peerman->PeerConsumeObjectRequest(peer->GetId(), unsolicited_inv)));
 
     m_node.peerman->FinalizeNode(*peer);
     chainstate.ResetIbd();
