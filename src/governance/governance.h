@@ -12,7 +12,6 @@
 
 #include <chrono>
 #include <limits>
-#include <list>
 #include <map>
 #include <memory>
 #include <set>
@@ -255,20 +254,14 @@ private:
     object_ref_cm_t cmapVoteToObject;
     std::map<uint256, std::shared_ptr<CGovernanceObject>> mapPostponedObjects;
     std::set<uint256> setAdditionalRelayObjects;
-    struct RequestedHashInfo {
-        std::chrono::seconds valid_until;
-        // Position in m_requested_hash_order. std::list iterators are stable
-        // under insert/erase of other nodes, so all erase paths can drop the
-        // list node in O(1) by dereferencing the map entry.
-        std::list<uint256>::iterator order_it;
-    };
-    std::map<uint256, RequestedHashInfo> m_requested_hash_time;
-    // Insertion-ordered mirror of m_requested_hash_time. Front = oldest entry.
-    // Used to prune expired entries and to evict the oldest tracked entry when
-    // the cache is full so a new honest hash can always be admitted (see
-    // ConfirmInventoryRequest). Every erase site pops the matching list node
-    // via RequestedHashInfo::order_it so the two structures stay in lockstep.
-    std::list<uint256> m_requested_hash_order;
+    // Governance inv hashes we have requested and are awaiting a response for,
+    // mapped to each hash's expiration time. CacheMap bounds the set at
+    // MAX_REQUESTED_HASHES; when full it evicts its oldest (back) entry on
+    // Insert so a new honest hash is always admitted rather than suppressed
+    // (see ConfirmInventoryRequest). Newest entries sit at the front and oldest
+    // at the back, matching expiration order under monotonic time, which lets
+    // PruneExpiredRequestedHashes drop expired entries from the back.
+    CacheMap<uint256, std::chrono::seconds> m_requested_hashes{governance::MAX_REQUESTED_HASHES};
     std::chrono::seconds m_requested_hash_time_next_cleanup{std::chrono::seconds::max()};
     bool fRateChecksEnabled{true};
 
@@ -427,14 +420,6 @@ private:
         EXCLUSIVE_LOCKS_REQUIRED(cs_store);
 
     void PruneExpiredRequestedHashes(std::chrono::seconds now)
-        EXCLUSIVE_LOCKS_REQUIRED(cs_store);
-
-    void EvictOldestRequestedHash()
-        EXCLUSIVE_LOCKS_REQUIRED(cs_store);
-
-    // Erases a hash from both m_requested_hash_time and m_requested_hash_order
-    // in O(log N). Returns true iff the hash was present.
-    bool EraseRequestedHash(const uint256& hash)
         EXCLUSIVE_LOCKS_REQUIRED(cs_store);
 };
 

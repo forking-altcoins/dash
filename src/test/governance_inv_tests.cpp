@@ -189,17 +189,17 @@ BOOST_AUTO_TEST_CASE(inv_request_cache_preserves_liveness_under_saturation)
     BOOST_CHECK(m_node.govman->AcceptMessage(honest_vote.hash));
 }
 
-// Guards against a desync between m_requested_hash_time and the eviction FIFO:
-// AcceptMessage and RemoveInvalidVotes erase from the map without touching the
-// FIFO, so a hash can be re-announced while a stale FIFO slot for the same
-// hash sits at the front. The fresh entry must not be spuriously evicted when
-// the FIFO front is popped.
+// Guards eviction ordering across an accept-then-reannounce sequence. A hash is
+// tracked, consumed by AcceptMessage, then re-announced so it becomes one of the
+// newest entries. Because CacheMap keeps its index and ordering list in lockstep
+// on every erase, the re-announced entry sits at the front and a later eviction
+// must drop a truly-oldest entry instead of the freshly re-announced one.
 BOOST_AUTO_TEST_CASE(inv_request_cache_eviction_survives_accept_then_reannounce)
 {
     const size_t max_size = m_node.govman->RequestedHashCacheMaxSizeForTesting();
     BOOST_REQUIRE_GT(max_size, 2U);
 
-    // Track a hash at the front of the FIFO.
+    // Track a hash; filling the rest below leaves it as the oldest entry.
     const uint256 reannounced = ArithToUint256(arith_uint256{7});
     BOOST_REQUIRE(m_node.govman->ConfirmInventoryRequest(CInv{MSG_GOVERNANCE_OBJECT, reannounced}));
 
@@ -210,21 +210,19 @@ BOOST_AUTO_TEST_CASE(inv_request_cache_eviction_survives_accept_then_reannounce)
     }
     BOOST_REQUIRE_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);
 
-    // AcceptMessage the front-of-FIFO hash (this is what NetGovernance does
-    // after successfully receiving the object/vote). It leaves a stale FIFO
-    // slot pointing at `reannounced`.
+    // AcceptMessage the hash (this is what NetGovernance does after successfully
+    // receiving the object/vote). It removes the entry from index and order
+    // together, so no stale ordering slot can linger.
     BOOST_REQUIRE(m_node.govman->AcceptMessage(reannounced));
     BOOST_REQUIRE_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size - 1);
 
-    // Re-announcing `reannounced` re-inserts it in the map (with a new
-    // valid_until) and appends a fresh FIFO slot at the back. The stale
-    // front FIFO slot still names this hash.
+    // Re-announcing `reannounced` re-inserts it as one of the newest entries
+    // with a fresh valid_until.
     BOOST_CHECK(m_node.govman->ConfirmInventoryRequest(CInv{MSG_GOVERNANCE_OBJECT, reannounced}));
     BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);
 
-    // A brand new hash now forces eviction. The stale front slot must be
-    // popped (skipped) without erasing the fresh `reannounced` entry, and a
-    // truly-oldest tracked entry evicted instead.
+    // A brand new hash now forces eviction. The truly-oldest tracked entry must
+    // be evicted, leaving the freshly re-announced entry intact.
     const CInv new_inv{MSG_GOVERNANCE_OBJECT, ArithToUint256(arith_uint256{max_size + 500})};
     BOOST_CHECK(m_node.govman->ConfirmInventoryRequest(new_inv));
     BOOST_CHECK_EQUAL(m_node.govman->RequestedHashCacheSizeForTesting(), max_size);

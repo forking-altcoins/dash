@@ -444,8 +444,8 @@ void CGovernanceManager::CheckAndRemove()
     PruneExpiredRequestedHashes(nNow);
     }
 
-    LogPrint(BCLog::GOBJECT, "CGovernanceManager::UpdateCachesAndClean -- %s, m_requested_hash_time size=%d\n",
-             ToString(), m_requested_hash_time.size());
+    LogPrint(BCLog::GOBJECT, "CGovernanceManager::UpdateCachesAndClean -- %s, request cache size=%d\n", ToString(),
+             m_requested_hashes.GetSize());
 }
 
 std::vector<CInv> CGovernanceManager::FetchRelayInventory()
@@ -589,36 +589,33 @@ bool CGovernanceManager::ConfirmInventoryRequest(const CInv& inv)
         return false;
     }
 
-    const auto valid_until = GetTime<std::chrono::seconds>() + RELIABLE_PROPAGATION_TIME;
+    const auto nNow = GetTime<std::chrono::seconds>();
+    const auto valid_until = nNow + RELIABLE_PROPAGATION_TIME;
 
-    if (m_requested_hash_time.count(inv.hash) == 0) {
-        if (m_requested_hash_time.size() >= governance::MAX_REQUESTED_HASHES) {
-            const auto nNow = GetTime<std::chrono::seconds>();
-            if (m_requested_hash_time_next_cleanup < nNow) {
-                PruneExpiredRequestedHashes(nNow);
-            }
+    if (!m_requested_hashes.HasKey(inv.hash)) {
+        // Opportunistically reclaim expired slots before we lean on eviction.
+        if (m_requested_hashes.GetSize() >= governance::MAX_REQUESTED_HASHES && m_requested_hash_time_next_cleanup < nNow) {
+            PruneExpiredRequestedHashes(nNow);
         }
 
         // Preserve intake liveness under saturation. Returning false here would
         // make AlreadyHave suppress all new governance INVs, letting one peer
-        // that keeps the cache full eclipse honest announcements. Instead, evict
-        // the oldest tracked hash so a new hash can always be admitted; memory
-        // stays bounded by MAX_REQUESTED_HASHES.
-        if (m_requested_hash_time.size() >= governance::MAX_REQUESTED_HASHES) {
+        // that keeps the cache full eclipse honest announcements. CacheMap::Insert
+        // instead evicts its oldest (back) entry when full, so a new hash is
+        // always admitted; memory stays bounded by MAX_REQUESTED_HASHES.
+        if (m_requested_hashes.GetSize() >= governance::MAX_REQUESTED_HASHES) {
             LogPrint(BCLog::GOBJECT, /* Continued */
                      "CGovernanceManager::ConfirmInventoryRequest request cache full, evicting oldest to admit %s inv hash %s\n",
                      inv.type == MSG_GOVERNANCE_OBJECT ? "object" : "vote", inv.hash.ToString());
-            EvictOldestRequestedHash();
         }
 
-        m_requested_hash_order.push_back(inv.hash);
-        m_requested_hash_time.emplace(inv.hash, RequestedHashInfo{valid_until, std::prev(m_requested_hash_order.end())});
+        m_requested_hashes.Insert(inv.hash, valid_until);
         if (valid_until < m_requested_hash_time_next_cleanup) {
             m_requested_hash_time_next_cleanup = valid_until;
         }
         LogPrint(BCLog::GOBJECT, /* Continued */
-                 "CGovernanceManager::ConfirmInventoryRequest added %s inv hash to m_requested_hash_time, size=%d\n",
-                 inv.type == MSG_GOVERNANCE_OBJECT ? "object" : "vote", m_requested_hash_time.size());
+                 "CGovernanceManager::ConfirmInventoryRequest added %s inv hash to request cache, size=%d\n",
+                 inv.type == MSG_GOVERNANCE_OBJECT ? "object" : "vote", m_requested_hashes.GetSize());
     }
 
     LogPrint(BCLog::GOBJECT, "CGovernanceManager::ConfirmInventoryRequest reached end, returning true\n");
@@ -629,7 +626,7 @@ size_t CGovernanceManager::RequestedHashCacheSizeForTesting() const
 {
     AssertLockNotHeld(cs_store);
     LOCK(cs_store);
-    return m_requested_hash_time.size();
+    return m_requested_hashes.GetSize();
 }
 
 size_t CGovernanceManager::RequestedHashCacheMaxSizeForTesting() const
@@ -641,42 +638,22 @@ void CGovernanceManager::PruneExpiredRequestedHashes(std::chrono::seconds now)
 {
     AssertLockHeld(cs_store);
 
-    // Walk the FIFO from the front, popping expired entries. Because
-    // insertion order equals expiration order under monotonic time, the first
-    // still-valid entry ends the walk; its valid_until seeds the next
-    // scheduled cleanup time.
-    while (!m_requested_hash_order.empty()) {
-        auto it = m_requested_hash_time.find(m_requested_hash_order.front());
-        // Every list node has a matching map entry: EraseRequestedHash removes
-        // both together, and this is the only place list nodes are dropped.
-        Assume(it != m_requested_hash_time.end());
-        if (it->second.valid_until >= now) {
-            m_requested_hash_time_next_cleanup = it->second.valid_until;
+    // Entries expire in insertion order under monotonic time, so the oldest
+    // tracked hash (CacheMap's back) always expires first. Drop expired entries
+    // from the back until the first still-valid one, whose valid_until seeds the
+    // next scheduled cleanup time.
+    const auto& items = m_requested_hashes.GetItemList();
+    while (!items.empty()) {
+        const auto& oldest = items.back();
+        if (oldest.value >= now) {
+            m_requested_hash_time_next_cleanup = oldest.value;
             return;
         }
-        m_requested_hash_order.pop_front();
-        m_requested_hash_time.erase(it);
+        // Copy the key before Erase; it aliases the list node being destroyed.
+        const uint256 hash = oldest.key;
+        m_requested_hashes.Erase(hash);
     }
     m_requested_hash_time_next_cleanup = std::chrono::seconds::max();
-}
-
-void CGovernanceManager::EvictOldestRequestedHash()
-{
-    AssertLockHeld(cs_store);
-
-    if (m_requested_hash_order.empty()) return;
-    EraseRequestedHash(m_requested_hash_order.front());
-}
-
-bool CGovernanceManager::EraseRequestedHash(const uint256& hash)
-{
-    AssertLockHeld(cs_store);
-
-    auto it = m_requested_hash_time.find(hash);
-    if (it == m_requested_hash_time.end()) return false;
-    m_requested_hash_order.erase(it->second.order_it);
-    m_requested_hash_time.erase(it);
-    return true;
 }
 
 std::vector<CInv> CGovernanceManager::GetSyncableVoteInvs(const uint256& nProp, const CBloomFilter& filter) const
@@ -1017,7 +994,9 @@ bool CGovernanceManager::AcceptMessage(const uint256& nHash)
     LOCK(cs_store);
     // Only accept one response. Returns false when we never requested this
     // hash, i.e. the peer sent an unsolicited or already-consumed message.
-    return EraseRequestedHash(nHash);
+    if (!m_requested_hashes.HasKey(nHash)) return false;
+    m_requested_hashes.Erase(nHash);
+    return true;
 }
 
 void CGovernanceManager::RebuildIndexes()
@@ -1076,8 +1055,7 @@ void CGovernanceManager::Clear()
     cmapVoteToObject.Clear();
     mapPostponedObjects.clear();
     setAdditionalRelayObjects.clear();
-    m_requested_hash_time.clear();
-    m_requested_hash_order.clear();
+    m_requested_hashes.Clear();
     m_requested_hash_time_next_cleanup = std::chrono::seconds::max();
     fRateChecksEnabled = true;
     m_superblocks.Clear();
@@ -1213,7 +1191,7 @@ void CGovernanceManager::RemoveInvalidVotes()
                 cmapVoteToObject.Erase(voteHash);
                 cmapInvalidVotes.Erase(voteHash);
                 cmmapOrphanVotes.Erase(voteHash);
-                EraseRequestedHash(voteHash);
+                m_requested_hashes.Erase(voteHash);
             }
         }
     }
