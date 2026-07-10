@@ -2229,6 +2229,45 @@ class DashTestFramework(BitcoinTestFramework):
 
         return new_quorum
 
+    def mine_quorum_single_member(self, llmq_type_name="llmq_test", llmq_type=100, skip_maturity=False):
+        """Mine a single-member (llmq_size == 1) quorum and return its hash.
+
+        A drop-in for mine_quorum in single-member tests. mine_quorum can't be
+        reused here: a one-member DKG has no inter-member connections or probes,
+        so its phase/connection waits never complete. Instead advance to the next
+        DKG cycle and generate until the quorum is listed, then mature it.
+        Mirrors feature_llmq_singlenode.py.
+        """
+        assert_equal(self.llmq_size, 1)
+        node = self.nodes[0]
+        quorums = set(node.quorum("list")[llmq_type_name])
+
+        # Move forward to the next DKG, matching mine_quorum.
+        llmq_cycle_len = 24
+        skip_count = llmq_cycle_len - (node.getblockcount() % llmq_cycle_len)
+        if skip_count != 0:
+            self.bump_mocktime(1)
+            self.generate(node, skip_count)
+
+        # Generate through the DKG window until a new quorum is mined and listed.
+        def new_quorum_mined():
+            self.bump_mocktime(1)
+            self.generate(node, 1)
+            return len(set(node.quorum("list")[llmq_type_name]) - quorums) > 0
+        self.wait_until(new_quorum_mined, timeout=60, sleep=0)
+
+        new_quorum = (set(node.quorum("list")[llmq_type_name]) - quorums).pop()
+        quorum_info = node.quorum("info", llmq_type, new_quorum)
+
+        if not skip_maturity:
+            # Mine 8 (SIGN_HEIGHT_OFFSET) more blocks so the new quorum is eligible for signing.
+            self.generate(node, 8)
+
+        self.log.info(f"New single-member quorum: height={quorum_info['height']}, quorumHash={new_quorum}, "
+                      f"is_mature={not skip_maturity}, quorumIndex={quorum_info['quorumIndex']}, "
+                      f"minedBlock={quorum_info['minedBlock']}")
+        return new_quorum
+
     def mine_cycle_quorum(self):
         spork21_active = self.nodes[0].spork('show')['SPORK_21_QUORUM_ALL_CONNECTED'] <= 1
         spork23_active = self.nodes[0].spork('show')['SPORK_23_QUORUM_POSE'] <= 1
