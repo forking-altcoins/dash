@@ -29,13 +29,16 @@
 #include <node/chainstate.h>
 #include <scheduler.h>
 #include <script/sigcache.h>
+#include <shutdown.h>
 #include <spork.h>
 #include <util/system.h>
 #include <util/thread.h>
 #include <validation.h>
 #include <validationinterface.h>
 
+#include <atomic>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
@@ -55,6 +58,15 @@ int main(int argc, char* argv[])
     std::filesystem::path abs_datadir = std::filesystem::absolute(argv[1]);
     std::filesystem::create_directories(abs_datadir);
     gArgs.ForceSetArg("-datadir", abs_datadir.string());
+
+    // AbortNode() stores the exit status through InitShutdownState() and
+    // signals the shutdown token pipe, so both must be set up before any
+    // validation or block-storage code can hit a fatal error.
+    std::atomic<int> exit_status{EXIT_SUCCESS};
+    if (!InitShutdownState(exit_status)) {
+        std::cerr << "Failed to initialize shutdown state." << std::endl;
+        return 1;
+    }
 
 
     // SETUP: Misc Globals
@@ -292,4 +304,6 @@ epilogue:
     // Tear down Dash kernel objects before kernel::~Context().
     node::DashChainstateSetupClose(chain_helper, dmnman, llmq_ctx, /*mempool=*/nullptr);
     evodb.reset();
+
+    return exit_status;
 }
