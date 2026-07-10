@@ -58,7 +58,7 @@ void CCoinJoinServer::ProcessMessage(CNode& peer, const std::string& msg_type, C
     } else if (msg_type == NetMsgType::DSVIN) {
         ProcessDSVIN(peer, vRecv);
     } else if (msg_type == NetMsgType::DSSIGNFINALTX) {
-        ProcessDSSIGNFINALTX(vRecv);
+        ProcessDSSIGNFINALTX(peer, vRecv);
     }
 }
 
@@ -222,10 +222,37 @@ void CCoinJoinServer::ProcessDSVIN(CNode& peer, CDataStream& vRecv)
     }
 }
 
-void CCoinJoinServer::ProcessDSSIGNFINALTX(CDataStream& vRecv)
+void CCoinJoinServer::ProcessDSSIGNFINALTX(CNode& peer, CDataStream& vRecv)
 {
+    // Only accept signatures while we are actually collecting them, and only
+    // from peers that are active participants in this session. Otherwise a
+    // stray or unauthenticated peer could abort the session for everyone.
+    if (nState != POOL_STATE_SIGNING) {
+        LogPrint(BCLog::COINJOIN, "DSSIGNFINALTX -- wrong state, nState=%d, peer=%d\n",
+                 nState.load(), peer.GetId());
+        PushStatus(peer, STATUS_REJECTED, ERR_SESSION);
+        return;
+    }
+    {
+        LOCK(cs_coinjoin);
+        const bool is_participant = std::ranges::any_of(
+            vecEntries, [&peer](const auto& entry) { return entry.addr == peer.addr; });
+        if (!is_participant) {
+            LogPrint(BCLog::COINJOIN, "DSSIGNFINALTX -- ignoring message from non-participant peer=%d\n",
+                     peer.GetId());
+            PushStatus(peer, STATUS_REJECTED, ERR_INVALID_INPUT);
+            return;
+        }
+    }
+
+    const size_t max_txins{size_t(CoinJoin::GetMaxPoolParticipants()) * COINJOIN_ENTRY_MAX_SIZE};
     std::vector<CTxIn> vecTxIn;
-    vRecv >> vecTxIn;
+    if (!UnserializeVectorWithMaxSize(vRecv, vecTxIn, max_txins)) {
+        LogPrint(BCLog::COINJOIN, "DSSIGNFINALTX -- too many inputs. max=%d, peer=%d\n",
+                 static_cast<int>(max_txins), peer.GetId());
+        PushStatus(peer, STATUS_REJECTED, ERR_MAXIMUM);
+        return;
+    }
 
     LogPrint(BCLog::COINJOIN, "DSSIGNFINALTX -- vecTxIn.size() %s\n", vecTxIn.size());
 
@@ -576,6 +603,27 @@ bool CCoinJoinServer::AddEntry(const CCoinJoinEntry& entry, PoolMessage& nMessag
     if (size_t(GetEntriesCount()) >= vecSessionCollaterals.size()) {
         LogPrint(BCLog::COINJOIN, "CCoinJoinServer::%s -- ERROR: entries is full!\n", __func__);
         nMessageIDRet = ERR_ENTRIES_FULL;
+        return false;
+    }
+
+    if (entry.fHasOversizedTxOut || entry.vecTxOut.size() > COINJOIN_ENTRY_MAX_SIZE) {
+        const size_t txout_size{entry.fHasOversizedTxOut ? COINJOIN_ENTRY_MAX_SIZE + 1 : entry.vecTxOut.size()};
+        LogPrint(BCLog::COINJOIN, "CCoinJoinServer::%s -- ERROR: too many outputs! %d/%d\n", __func__,
+                 static_cast<int>(txout_size), static_cast<int>(COINJOIN_ENTRY_MAX_SIZE));
+        nMessageIDRet = ERR_MAXIMUM;
+        CTransactionRef txCollateralToConsume;
+        {
+            LOCK(cs_coinjoin);
+            const auto it = std::ranges::find_if(vecSessionCollaterals, [&entry](const auto& txCollateral) {
+                return *entry.txCollateral == *txCollateral;
+            });
+            if (it != vecSessionCollaterals.end()) {
+                txCollateralToConsume = *it;
+            }
+        }
+        if (txCollateralToConsume) {
+            ConsumeCollateral(txCollateralToConsume);
+        }
         return false;
     }
 
